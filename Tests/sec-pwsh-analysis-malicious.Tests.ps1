@@ -175,6 +175,67 @@ Describe 'A1 suppressed findings (item 40)' {
     }
 }
 
+Describe 'A1 ignores rule settings from the branch (item 47)' {
+    BeforeAll {
+        # A valid rules file whose only rule is disabled: the module loads it and finds nothing.
+        $script:DisabledRules = '{ "rules": [ { "Status": "Disable", "Name": "Off", "ASTType": "CommandAst", "ASTProperty": "Extent", "Operator": "match", "Message": "off", "Severity": "info", "SearchStringPattern": "zzz" } ] }'
+    }
+
+    # Run from the repository root, as the template's workingDirectory does: the analyzer looks
+    # for PSScriptAnalyzerSettings.psd1 in the current folder.
+    It 'fails the attack sample despite a <Case> PSScriptAnalyzerSettings.psd1 at the root' -ForEach @(
+        @{ Case = 'IncludeRules'; Settings = "@{ IncludeRules = @('PSNoSuchRule') }" }
+        @{ Case = 'Severity'; Settings = "@{ Severity = @('Information') }" }
+    ) {
+        $repo = New-AnalysisRepository -Name 'a1-settings' -ChangedFiles @{
+            'Attack.ps1'                    = (Get-AttackSample)
+            'PSScriptAnalyzerSettings.psd1' = $Settings
+        }
+        try {
+            Push-Location -LiteralPath $repo
+            try {
+                $r = Invoke-JobScript -CiTools $script:CiTools -ScriptName $script:ScriptName -RepositoryPath $repo -Environment @{ TF_BUILD = 'True' }
+            } finally { Pop-Location }
+            $r.ExitCode | Should -Be 1
+            Get-AnnotationCount -Output $r.Output -Type error | Should -Be @(Get-BaselineFinding | Where-Object Severity -eq 'Error').Count
+        } finally { Remove-Scratch -Path $repo }
+    }
+
+    It 'fails the attack sample when ASTRULEGENERATOR_CONFIG names a rules file of the branch' {
+        $repo = New-AnalysisRepository -Name 'a1-rulesenv' -ChangedFiles @{
+            'Attack.ps1' = (Get-AttackSample)
+            'rules.json' = $script:DisabledRules
+        }
+        try {
+            $r = Invoke-JobScript -CiTools $script:CiTools -ScriptName $script:ScriptName -RepositoryPath $repo -Environment @{
+                TF_BUILD                = 'True'
+                ASTRULEGENERATOR_CONFIG = (Join-Path $repo 'rules.json')
+            }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'ASTRULEGENERATOR_CONFIG is set: ignored'
+            Get-AnnotationCount -Output $r.Output -Type error | Should -Be @(Get-BaselineFinding | Where-Object Severity -eq 'Error').Count
+        } finally { Remove-Scratch -Path $repo }
+    }
+
+    It 'runs the same cases under Windows PowerShell 5.1' -Tag 'WindowsPowerShell' -Skip:(-not (Get-Command powershell.exe -ErrorAction SilentlyContinue)) {
+        $repo = New-AnalysisRepository -Name 'a1-settings51' -ChangedFiles @{
+            'Attack.ps1'                    = (Get-AttackSample)
+            'PSScriptAnalyzerSettings.psd1' = "@{ IncludeRules = @('PSNoSuchRule') }"
+            'rules.json'                    = $script:DisabledRules
+        }
+        try {
+            Push-Location -LiteralPath $repo
+            try {
+                $r = Invoke-JobScript -CiTools $script:CiTools -ScriptName $script:ScriptName -RepositoryPath $repo -UseWindowsPowerShell -Environment @{
+                    ASTRULEGENERATOR_CONFIG = (Join-Path $repo 'rules.json')
+                }
+            } finally { Pop-Location }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match 'ASTRULEGENERATOR_CONFIG is set: ignored'
+        } finally { Remove-Scratch -Path $repo }
+    }
+}
+
 Describe 'A1 exceptions (base branch file, item 38)' {
     BeforeAll {
         # One line of the sample, one Error rule of the bundled set; no attack text in this file.

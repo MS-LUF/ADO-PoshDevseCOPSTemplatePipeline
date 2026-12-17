@@ -1,7 +1,5 @@
 # ADO-PoshDevSecOPSTemplatePipeline
-
-Azure Pipelines extends template for the CI of PowerShell repositories: security analysis with the [Initialize-ASTRule rules](https://github.com/MS-LUF/Initialize-ASTRuleGenerator), coding-practice analysis with PSScriptAnalyzer, the repository's Pester tests, its SBOM, and a check of its components for known vulnerabilities, and packs and publishes its PowerShell module as a NuGet package.
-
+Azure Pipelines extends template for the CI of PowerShell repositories: security analysis with the Initialize-ASTRuleGenerator rules, coding-practice analysis with PSScriptAnalyzer, the repository's Pester tests, its SBOM, and a check of its components for known vulnerabilities, and packs and publishes its PowerShell module as a NuGet package.
 
 (c) 2021-2026 lucas-cueff.com Distributed under Artistic Licence 2.0 (https://opensource.org/licenses/artistic-license-2.0).
 
@@ -41,7 +39,7 @@ resources:
   - repository: TemplatePipeline # the alias the template checks out: keep it
     type: git
     name: LABIA/TemplatePipeline
-    ref: refs/tags/v1.7.1 # a release tag; move it to take a newer release
+    ref: refs/tags/v1.7.2 # a release tag; move it to take a newer release
 
 extends:
   template: pwsh-ci.yml@TemplatePipeline
@@ -148,13 +146,14 @@ Each agent of the pool needs:
 - The first run asks to authorise the pipeline to read this repository.
 - **`ciToolsRoot` is not a setting:** it is where the template's scripts sit in its checkout, and it accepts only its default. Leave it out of your pipeline. A copy of the template hosted in a subfolder of another repository changes it (see [howto.md](howto.md), step 1), with what sharing a repository means for the template's protection and releases.
 - **Releases** are annotated tags on `main` (`v1.0.0`, ...); the tag message holds the release notes. A pipeline gets a new release, including new A1 rules, only when its `ref` moves to the new tag. A pushed tag is never moved or deleted.
-- To enforce the template, add a **Required template** check (this repository, the release tag such as `refs/tags/v1.7.1`, `pwsh-ci.yml`) to a protected resource the pipelines use, and update it with each release. Protect `main` with a branch policy, and deny **Force push** on *All tags* to everyone but the maintainers, so that a tag cannot be recreated on another commit.
+- To enforce the template, add a **Required template** check (this repository, the release tag such as `refs/tags/v1.7.2`, `pwsh-ci.yml`) to a protected resource the pipelines use, and update it with each release. Protect `main` with a branch policy, and deny **Force push** on *All tags* to everyone but the maintainers, so that a tag cannot be recreated on another commit.
 - **A3 checks quality, not security:** the tests are the branch's own code, so a branch can make them pass. Only A1 and A2 are out of its reach, and A3 runs after both.
 - **`.ps1xml` files are not analysed:** type and format files can hold code run when a module loads, but PSScriptAnalyzer cannot analyse XML. Review them by hand.
 - **The SBOM** lists the PowerShell modules the repository declares (`RequiredModules`, `NestedModules`, `#Requires -Modules`), its own modules, its `.dll` and `.exe` files with their SHA-256 (a .NET assembly under its NuGet ID), and its `packages.lock.json` packages. Nothing from the repository is run. Pin modules with `RequiredVersion`: a module without an exact version is a warning.
 - **The known-vulnerability check** downloads Grype (an exact version, checked against its SHA-256) and its vulnerability database on each run (about 200 MB), and stops if either download fails or the database is more than 5 days old. It scans the SBOM and the repository's other lockfiles (npm, pip, Go...). A finding without a fix, or below High, is a warning.
 - **Not checkable for CVEs:** PowerShell modules (no vulnerability database covers the PowerShell Gallery; the report lists them), binaries that are not .NET assemblies, and code copied in without a manifest or lockfile.
 - **A1's false positives** go in `.security/a1-exceptions.json` (or the file `securityExceptionsFile` names): one entry per rule and file, with the file's SHA-256, a reason and an expiry at most a year ahead. A1 reads the file **from the base branch only**, so an exception must be merged before the change it excuses; the Error findings it covers become warnings that show the reason, while the file keeps that hash. An invalid or expired entry fails A1. See [howto.md](howto.md), step 3.3.
+- **A2's rules are adjusted in the code:** a `[Diagnostics.CodeAnalysis.SuppressMessageAttribute('<RuleName>', '', Justification = '<why>')]` above a `param()` block suppresses that default rule in the function or the file, and an Error finding it covers no longer fails A2. Keep it as narrow as possible (one parameter, one function) and review it with the change. A1 counts such a suppression anyway. See [howto.md](howto.md), step 3.3.
 - **Accepted risks** go in `.supplychain/cve-exceptions.json`, one entry per vulnerability and package, each with a reason and an expiry at most a year ahead; an invalid or expired entry fails the job. Protect the file with your branch policy.
 
   ```json

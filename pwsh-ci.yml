@@ -99,6 +99,8 @@ stages:
         vmImage: ${{ parameters.vmImage }}
       ${{ if ne(parameters.poolName, '') }}:
         name: ${{ parameters.poolName }}
+    workspace:
+      clean: all # a reused self-hosted workspace may hold a shallow clone left by B1, B2 or C1 (fetchDepth: 1)
     steps:
       - checkout: self
         clean: true
@@ -140,6 +142,8 @@ stages:
         vmImage: ${{ parameters.vmImage }}
       ${{ if ne(parameters.poolName, '') }}:
         name: ${{ parameters.poolName }}
+    workspace:
+      clean: all
     steps:
       - checkout: self
         clean: true
@@ -179,6 +183,8 @@ stages:
           vmImage: ${{ parameters.vmImage }}
         ${{ if ne(parameters.poolName, '') }}:
           name: ${{ parameters.poolName }}
+      workspace:
+        clean: all
       steps:
         - checkout: self
           clean: true

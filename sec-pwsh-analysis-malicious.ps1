@@ -10,6 +10,8 @@ so every commit of the branch is analyzed, not only the last one of a push.
 The checkout must hold the full history and origin/BaseBranch (fetchDepth: 0);
 no Git credentials are needed. The CI tooling folder is never analyzed.
 On Azure Pipelines, each finding also shows in the build summary, at its file and line.
+Only the bundled rules run, all of them: a PSScriptAnalyzerSettings.psd1 in the repository and
+the ASTRULEGENERATOR_CONFIG environment variable are ignored.
 False positives are managed in an exceptions file read from the base branch, never from the
 tested commit: an exception counts only once merged. Each entry names one rule of the bundled
 rules, one file (relative path) and that file's SHA-256, with a reason and an expiry
@@ -224,6 +226,13 @@ Initialize-CILog -Prefix 'sec_pwsh_malicious'
 $customexitcode = 0
 try {
     $ErrorActionPreference = 'Stop'
+    # Only the bundled rules count. The rule module reads its rules from the file this variable
+    # names, and a pipeline variable of the extending pipeline becomes one: a branch could
+    # replace the rules with a file of its own (backlog item 47).
+    if (Test-Path -LiteralPath 'Env:ASTRULEGENERATOR_CONFIG') {
+        Write-CILog -info warning -message "ASTRULEGENERATOR_CONFIG is set: ignored, A1 runs the bundled rules only." -Verbose
+        Remove-Item -LiteralPath 'Env:ASTRULEGENERATOR_CONFIG'
+    }
     $commit = Initialize-CIRepository -RepositoryPath $RepositoryPath
     $outputgitdiff = Get-CIChangedFile -Commit $commit -BaseBranch $BaseBranch
     # The CI tooling folder is never analyzed.
@@ -248,12 +257,15 @@ try {
 
         $changedFilePaths = Get-CIAnalysisPath -Files $scriptFiles
         # One call for all the files: the rules load once, not once per file.
-        foreach ($result in @($changedFilePaths | Invoke-ScriptAnalyzer -CustomRulePath $custommodule -ErrorAction Stop)) {
+        # -Settings @{} on both calls: without -Settings, the analyzer applies a
+        # PSScriptAnalyzerSettings.psd1 found in the current folder, the repository root in the
+        # pipeline, and a branch could exclude every rule with one (backlog item 47).
+        foreach ($result in @($changedFilePaths | Invoke-ScriptAnalyzer -CustomRulePath $custommodule -Settings @{} -ErrorAction Stop)) {
             $results.Add($result)
         }
         # A file must not be able to hide its own findings with a suppression attribute. The way
         # to accept a false positive is the exceptions file, read from the base branch.
-        foreach ($result in @($changedFilePaths | Invoke-ScriptAnalyzer -CustomRulePath $custommodule -SuppressedOnly -ErrorAction Stop)) {
+        foreach ($result in @($changedFilePaths | Invoke-ScriptAnalyzer -CustomRulePath $custommodule -Settings @{} -SuppressedOnly -ErrorAction Stop)) {
             $results.Add([pscustomobject]@{
                     ScriptName = $result.ScriptName
                     ScriptPath = $result.ScriptPath

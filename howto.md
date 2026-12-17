@@ -77,8 +77,8 @@ Do this once per organization (Services) or collection (Server).
    ```bash
    git clone --bare <source-url-of-TemplatePipeline> TemplatePipeline.git
    cd TemplatePipeline.git
-   # Services: https://dev.azure.com/<organization>/<project>/_git/TemplatePipeline
-   # Server:   https://<server>/<collection>/<project>/_git/TemplatePipeline
+   # Services: https://dev.azure.com/<organization>/LABIA/_git/TemplatePipeline
+   # Server:   https://<server>/<collection>/LABIA/_git/TemplatePipeline
    git push --mirror <your-new-repository-url>
    ```
 
@@ -183,7 +183,7 @@ resources:
   - repository: TemplatePipeline   # the alias the template checks out: keep it
     type: git
     name: LABIA/TemplatePipeline   # <project>/<repository> of step 1
-    ref: refs/tags/v1.7.1          # a release tag of step 2
+    ref: refs/tags/v1.7.2          # a release tag of step 2
 
 extends:
   template: pwsh-ci.yml@TemplatePipeline
@@ -208,7 +208,7 @@ extends:
 | `dependencyTrackVariableGroup` | empty | Job B3: publishes the SBOM to Dependency-Track on base-branch builds (step 3.6). |
 | `dependencyTrackProjectName` | empty | B3's project in Dependency-Track; empty, the repository's name. |
 
-### 3.3 Accepted vulnerabilities and A1 false positives (optional)
+### 3.3 Accepted vulnerabilities, A1 false positives and A2 suppressions (optional)
 
 Job B2 fails on a High or Critical vulnerability that has a fix. To accept one for a while, add
 `.supplychain/cve-exceptions.json`:
@@ -242,6 +242,63 @@ Only this file accepts a finding. A `SuppressMessageAttribute` in the analysed f
 `v1.7.0`, A1 counts that finding anyway, with its severity, and logs it as
 `Suppressed in the file, still counted`. A branch with such an attribute on an A1 rule can start
 failing when its `ref` moves to that release.
+
+**A finding of job A2** (the default PSScriptAnalyzer rules): when a rule does not fit your code,
+suppress it **in the code**, with a `SuppressMessageAttribute`, as close to the finding as
+possible. A2 honours it: the finding is neither reported nor annotated, and an Error finding no
+longer fails the job. Nothing else changes in A2: no rule can be switched off for the whole
+repository from the pipeline.
+
+1. **Find the rule name** in A2's output or in the build summary annotation: in
+   `src/Connect.ps1 - Error : PSAvoidUsingConvertToSecureStringWithPlainText - ...`, the name is
+   `PSAvoidUsingConvertToSecureStringWithPlainText`. Only an Error or a ParseError finding fails
+   A2; the default rules at Error are `PSAvoidUsingConvertToSecureStringWithPlainText`,
+   `PSAvoidUsingUsernameAndPasswordParams`, `PSAvoidUsingComputerNameHardcoded`,
+   `PSReservedParams`, `PSUseCompatibleSyntax` and the three `PSDSC*` rules. The others are
+   warnings: they show in the build summary and do not fail the job.
+2. **Put the attribute just above the `param()` block** of the function that holds the finding,
+   with a `Justification` saying why:
+
+   ```powershell
+   function Connect-Lab {
+       [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingConvertToSecureStringWithPlainText', '', Justification = 'Lab-only password, rotated daily, never a real secret.')]
+       [CmdletBinding()]
+       param()
+       ConvertTo-SecureString 'Lab-P@ss' -AsPlainText -Force
+   }
+   ```
+
+   The attribute needs a `param()` block after it, even an empty one: without it the file does
+   not parse, and A2 fails on a `ParseError`.
+
+The forms, from the narrowest to the broadest:
+
+| Scope | Where and how | What it suppresses |
+| --- | --- | --- |
+| One instance | In the function, with the finding's `RuleSuppressionID` as second argument: `[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Legacy')]` | That rule for the parameter `$Legacy` only; the same rule still reports `$Other` |
+| One function | In the function, second argument empty: `('PSAvoidUsingWriteHost', '')` | That rule in this function |
+| Functions by name | Above the script's `param()`, with `Scope` and `Target` (a wildcard): `('PSAvoidUsingWriteHost', '', Scope = 'Function', Target = 'Write-*')` | That rule in the matching functions of the file |
+| One file | Above the script's `param()`, second argument empty | That rule everywhere in the file, its functions included |
+
+Several attributes may be stacked, one per rule. The rule name is exact; a misspelt name
+suppresses nothing. `[Diagnostics.CodeAnalysis.SuppressMessage(...)]`, without `Attribute`,
+works the same way.
+
+To check a suppression before pushing, run the bundled analyzer on the file (PowerShell 7, from
+a checkout of the template):
+
+```powershell
+Import-Module ./internal-ci/Security-PWSH-ADO-ci/PSScriptAnalyzer/PSScriptAnalyzer.psd1
+# what A2 still reports (RuleSuppressionID is the second argument for one instance):
+Invoke-ScriptAnalyzer -Path ./src/Connect.ps1 -Settings @{} | Select-Object RuleName, Severity, Line, RuleSuppressionID
+# what the attributes suppress, with their justification:
+Invoke-ScriptAnalyzer -Path ./src/Connect.ps1 -Settings @{} -SuppressedOnly | Select-Object RuleName, Line, @{ n = 'Justification'; e = { $_.Suppression.Justification } }
+```
+
+A suppression is part of the change that adds it, so it is reviewed with it: ask reviewers to
+read each new `SuppressMessageAttribute` and its justification, as they would the code. It works
+for A2 only: an attribute naming an A1 rule is still counted by A1 (above), and A1's false
+positives go in the exceptions file.
 
 ### 3.4 Create and run the pipeline
 
@@ -287,7 +344,7 @@ needs `v1.5.0` or later.
    - **Branch control**: allowed branches `refs/heads/main`, and *Verify branch protection*
      on;
    - **Required template**: *Azure Repos*, `LABIA/TemplatePipeline`, the release tag
-     (`refs/tags/v1.7.1`), `pwsh-ci.yml`. Update its *Ref* at each release, as in step 4.
+     (`refs/tags/v1.7.2`), `pwsh-ci.yml`. Update its *Ref* at each release, as in step 4.
 5. **The pipeline** (`azure-pipelines.yml`, through a pull request):
 
    ```yaml
@@ -378,7 +435,7 @@ resource starts only if the pipeline extends the given template, at the given re
 2. *Add check > Required template*:
    - Repository type: *Azure Repos*;
    - Repository: `LABIA/TemplatePipeline`;
-   - Ref: `refs/tags/v1.7.1`;
+   - Ref: `refs/tags/v1.7.2`;
    - Path to required template: `pwsh-ci.yml`.
 3. **Test it:** push a branch whose `azure-pipelines.yml` runs a plain script instead of
    `extends`; its run must fail on the check. Then delete the branch.
